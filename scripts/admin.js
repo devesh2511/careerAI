@@ -1127,7 +1127,7 @@
             '<div class="adm-q-foot"><button class="btn btn-primary btn-sm" type="submit">Save changes</button></div></form>');
         } else if (tab === 'students') {
           // Join requests only exist for institutes that take them (or did).
-          const reqs = s.accepts_requests || s.pending_count ? CareerAPI.admin.requests.list(s.id) : Promise.resolve([]);
+          const reqs = s.accepts_requests || s.pending_count || (s.pilot && s.pilot.live) ?CareerAPI.admin.requests.list(s.id) : Promise.resolve([]);
           return Promise.all([CareerAPI.admin.studentList.list(s.id), reqs])
             .then(([rows, requests]) => admPaint(seq, head + admRequestsHtml(s, requests) + admRosterHtml(s, rows)));
         } else {
@@ -1158,7 +1158,7 @@
     // that take requests). Their account exists but is inactive until approved:
     // approving puts them on the list, on the current subscription.
     function admRequestsHtml(s, requests) {
-      if (!s.accepts_requests && !requests.length) return '';
+      if (!s.accepts_requests && !(s.pilot && s.pilot.live) && !requests.length) return '';
       const rows = requests.map(q => {
         const st = q.student;
         const who = '<button class="adm-link" onclick="admGo(\'students/' + st.id + '\')">' + admEsc(st.username) + '</button>' +
