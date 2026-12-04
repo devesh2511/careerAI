@@ -1431,7 +1431,12 @@
     function admStudentDetail(r, seq) {
       return CareerAPI.admin.students.get(r.id).then(s => {
         const n = admEsc(JSON.stringify(s.full_name));
-        const actions = (s.is_deleted
+        // The career report PDF (none for a soft-deleted student, like the zip).
+        const report = s.is_deleted ? ''
+          : s.has_report
+            ? '<button class="btn btn-primary btn-sm" onclick="admDownloadStudentReport(' + s.id + ',' + admEsc(JSON.stringify(s.username)) + ',this)">Download career report</button>'
+            : '<button class="btn btn-ghost btn-sm" disabled title="They haven\'t taken the career quiz yet.">No quiz yet</button>';
+        const actions = report + (s.is_deleted
           ? '<button class="btn btn-primary btn-sm" onclick="admRestore(\'students\',' + s.id + ',' + n + ',this)">Restore</button>' +
             '<button class="btn btn-danger btn-sm" onclick="admDeleteStudent(' + s.id + ',' + n + ',true)">Hard delete</button>'
           : '<button class="btn btn-danger btn-sm" onclick="admDeleteStudent(' + s.id + ',' + n + ',false)">Delete student</button>') +
@@ -1815,6 +1820,33 @@
           admToast(failed ? msg + ' ' + lost + '.' : msg);
         });
       }).catch(err => { if (btn.isConnected && !admAuthGuard(err)) admToast((err && err.message) || 'Could not prepare the reports.'); })
+        .finally(() => admBusy(btn, false));
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // ONE STUDENT'S REPORT (button on #/students/:id)
+    // Named like the zip's PDFs: Crackeer-Career-Report-<username>-<IST date>.pdf,
+    // with the API's safeName rule (careerAPI report.roster.js).
+    // ══════════════════════════════════════════════════════════════
+    function admStudentReportName(username) {
+      const n = String(username).replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+      const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+      return 'Crackeer-Career-Report-' + (n ? n + '-' : '') + date + '.pdf';
+    }
+
+    function admDownloadStudentReport(id, username, btn) {
+      admBusy(btn, true, 'Preparing…');
+      CareerAPI.admin.students.reportPdf(id).then(bytes => {
+        // Left the page meanwhile: no download, no toast.
+        if (!btn.isConnected) return;
+        const name = admStudentReportName(username);
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+        const a = document.createElement('a');
+        a.href = url; a.download = name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+        admToast('Downloaded ' + name + '.');
+      }).catch(err => { if (btn.isConnected && !admAuthGuard(err)) admToast((err && err.message) || 'Could not make the report.'); })
         .finally(() => admBusy(btn, false));
     }
 

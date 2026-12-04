@@ -339,7 +339,9 @@
         // POST /admin/students/:id/reactivate — { note }. → the student
         reactivate(id, body) { return http('POST', '/admin/students/' + encodeURIComponent(id) + '/reactivate', body); },
         // PATCH /admin/students/:id/details — { full_name?, phone_no?, note }. → the student
-        editDetails(id, body) { return http('PATCH', '/admin/students/' + encodeURIComponent(id) + '/details', body); }
+        editDetails(id, body) { return http('PATCH', '/admin/students/' + encodeURIComponent(id) + '/details', body); },
+        // GET /admin/students/:id/report/pdf → Uint8Array
+        reportPdf(id) { return httpBytes('/admin/students/' + encodeURIComponent(id) + '/report/pdf'); }
       },
 
       admins: {
