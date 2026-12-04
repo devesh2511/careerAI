@@ -2516,11 +2516,22 @@
       if (!s.appResults) { redirect('careerquiz'); return; }  // no run to show
       cqRenderResults(s.appResults, s.isDemo !== false);
       cqInitPrint();
+      // The greeting and the PDF name need the student; the report shows
+      // without them until /me answers, and stays that way if it fails.
+      const me = window.CareerAPI && CareerAPI.me.get
+        ? CareerAPI.me.get().then(m => {
+          cqStudent = m.student;
+          const desc = document.getElementById('air-personality-desc');
+          if (desc) desc.textContent = cqGreeting(s.appResults.personality_desc || '', cqStudent);
+        }, () => { })
+        : Promise.resolve();
       // Career Matches → Download Report lands here with ?print=1. The flag
-      // is dropped first so a reload or Back doesn't reopen the dialog.
+      // is dropped first so a reload or Back doesn't reopen the dialog. The
+      // dialog waits for /me (at most 2 s) so the PDF carries the name.
       if (new URLSearchParams(location.search).get('print') === '1') {
         try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) { }
-        setTimeout(cqSavePdf, 300);  // let fonts and the bars settle first
+        Promise.race([me, new Promise(r => setTimeout(r, 2000))])
+          .then(() => setTimeout(cqSavePdf, 300));  // let fonts and the bars settle first
       }
     }
 
@@ -2576,6 +2587,28 @@
       return [d.getFullYear(), p(d.getMonth() + 1), p(d.getDate())].join(sep || '-');
     }
 
+    // The logged-in student on career_results.html, once GET /me answers.
+    // The report greets them by name and the PDF is named after them.
+    let cqStudent = null;
+
+    // "You enjoy…" → "Hi Devesh (devesh), you enjoy…". The plain description
+    // when the student isn't known yet; nothing when there's no description.
+    function cqGreeting(desc, student) {
+      const first = String((student && student.full_name) || '').trim().split(/\s+/)[0];
+      const user = String((student && student.username) || '').trim();
+      if (!desc || !first || !user) return desc || '';
+      // "You" → "you", but an acronym such as "AI" stays as it is.
+      const lead = /^[A-Z][^A-Z]/.test(desc) ? desc[0].toLowerCase() + desc.slice(1) : desc;
+      return 'Hi ' + first + ' (' + user + '), ' + lead;
+    }
+
+    // Suggested "Save as PDF" name, e.g. Crackeer-Career-Report-devesh-2026-12-04.
+    function cqReportTitle(student) {
+      const user = String((student && student.username) || '')
+        .replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+      return 'Crackeer-Career-Report-' + (user ? user + '-' : '') + cqDateStamp();
+    }
+
     // Wired once when the results page renders, so Ctrl+P / ⌘P and the
     // button produce the same document. app.html wires it too, with
     // appPrintTitle() naming the file.
@@ -2597,7 +2630,7 @@
         // borrow the light one while the dialog is open.
         document.documentElement.setAttribute('data-theme', 'light');
         // Chrome and Edge seed the "Save as PDF" filename from the title.
-        document.title = titleFn ? titleFn() : 'Crackeer-Career-Report-' + cqDateStamp();
+        document.title = titleFn ? titleFn() : cqReportTitle(cqStudent);
       }
 
       function restore() {
@@ -2620,7 +2653,7 @@
     function cqRenderResults(data, isDemo) {
       appResults = data; // make available to dashboard, results, progress pages
       document.getElementById('air-personality-type').textContent = data.personality_type || 'Your career report';
-      document.getElementById('air-personality-desc').textContent = data.personality_desc || '';
+      document.getElementById('air-personality-desc').textContent = cqGreeting(data.personality_desc || '', cqStudent);
       document.getElementById('air-stream-val').textContent = cqStreamLabel(data);
       document.getElementById('air-stream-reason').textContent = data.stream_reason || '';
       const demoBadge = document.getElementById('air-demo-badge');
