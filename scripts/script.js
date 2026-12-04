@@ -2462,7 +2462,7 @@
     function cqSaveRun() {
       const run = loadState().quizRun;
       if (!run || !isLoggedIn() || !CareerAPI.me.saveCareerQuiz) return Promise.resolve();
-      return CareerAPI.me.saveCareerQuiz(run).then(() => { saveState({ quizRun: null }); return true; }, () => false);
+      return CareerAPI.me.saveCareerQuiz(run).then(() => { saveState({ quizRun: null, isDemo: false }); return true; }, () => false);
     }
 
     // The pages that show results fetch the student's latest saved run on
@@ -2482,7 +2482,7 @@
           if (localAt && !(Date.parse(run.created_at) > localAt)) return;
           saveState({
             appResults: run.results,
-            isDemo: true,
+            isDemo: false,
             localRunAt: null,
             riasecScores: { pct: run.riasec_pct, code: run.riasec_code, confidence: run.confidence }
           });

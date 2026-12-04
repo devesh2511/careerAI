@@ -372,7 +372,8 @@
       const views = {
         overview: admOverview, contests: r.id ? admContestEditor : admContests,
         roadmaps: r.id ? admRoadmapEditor : admRoadmaps,
-        schools: r.id ? admSchoolDetail : admSchools, students: r.id ? admStudentDetail : admStudents, admins: admAdmins
+        schools: r.id ? admSchoolDetail : admSchools, students: r.id ? admStudentDetail : admStudents,
+        'institution-reports': admReports, admins: admAdmins
       };
       const p = (views[r.view] || admOverview)(r, seq);
       if (p && p.catch) p.catch(err => admFail(seq, err));
@@ -1690,6 +1691,131 @@
       admBusy(btn, true, 'Restoring…');
       CareerAPI.admin[kind].restore(id).then(() => { admToast(name + ' restored.'); admRoute(); })
         .catch(err => { admBusy(btn, false); if (!admAuthGuard(err)) alert(err.message); });
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // INSTITUTION REPORTS (#/institution-reports)
+    // Downloads every student's career report for one institute as a zip, to
+    // give the principal. The PDFs come one by one from the API and the zip is
+    // built here in the browser.
+    // ══════════════════════════════════════════════════════════════
+    let admReportsQuery = '';
+    let admReportsSeq = 0;          // drops search results a newer search has replaced
+    let admReportsTimer = null;
+
+    function admReportsRows() {
+      return CareerAPI.admin.institutionReports.list({ q: admReportsQuery }).then(res => {
+        const rows = res.institutes.map(i =>
+          '<tr><td><b>' + admEsc(i.name) + '</b><div class="adm-sub">' + admEsc(admTypeLabel(i.type)) + '</div></td>' +
+          '<td><span class="adm-mono">' + admEsc(i.institute_code) + '</span></td>' +
+          '<td class="adm-num">' + i.students + '</td><td class="adm-num">' + i.with_report + '</td>' +
+          '<td class="adm-row-actions"><button class="btn btn-primary btn-sm"' + (i.with_report ? '' : ' disabled') +
+          ' onclick="admDownloadReports(' + i.id + ',this)">Download reports</button></td></tr>');
+        return admTable([{ label: 'Institution' }, { label: 'Institute ID' }, { label: 'Students', cls: 'adm-num' },
+          { label: 'With a report', cls: 'adm-num' }, { label: '', cls: 'adm-row-actions' }], rows,
+          admReportsQuery ? 'No institutes match “' + admEsc(admReportsQuery) + '”.' : 'No schools or institutes yet.');
+      });
+    }
+    function admReportsSearch(value) {
+      clearTimeout(admReportsTimer);
+      admReportsTimer = setTimeout(() => {
+        admReportsQuery = value;
+        const slot = document.getElementById('adm-list');
+        if (!slot) return;
+        const seq = admRenderSeq, req = ++admReportsSeq;
+        const latest = () => seq === admRenderSeq && req === admReportsSeq;
+        admReportsRows().then(html => { if (latest()) slot.innerHTML = html; })
+          .catch(err => { if (!admAuthGuard(err) && latest()) slot.innerHTML = admErrorHtml(err); });
+      }, 250);
+    }
+    function admReports(r, seq) {
+      return admReportsRows().then(table => {
+        admPaint(seq,
+          admTopbar('Institution reports', 'Download every student\'s career report as a zip, to give the principal.', '') +
+          '<div class="adm-toolbar"><input class="form-input adm-search" type="search" placeholder="Search name, institute ID or city" value="' +
+          admEsc(admReportsQuery) + '" oninput="admReportsSearch(this.value)" /></div>' +
+          '<div id="adm-reports-note"></div><div id="adm-list">' + table + '</div>');
+      });
+    }
+
+    // name,phone,class,reason with a BOM (so Excel reads UTF-8) and CRLF line ends.
+    function admReportsCsv(missing) {
+      const cell = v => { v = String(v == null ? '' : v); return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+      return '\ufeff' + [['name', 'phone', 'class', 'reason']].concat(missing.map(m => [m.name, m.phone, m.class, m.reason]))
+        .map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';
+    }
+
+    // Runs fn over items, `limit` at a time. Each result is { ok, value | error }, in item order.
+    function admPool(items, limit, fn) {
+      const out = new Array(items.length);
+      let next = 0;
+      const worker = () => {
+        if (next >= items.length) return Promise.resolve();
+        const i = next++;
+        return fn(items[i]).then(v => { out[i] = { ok: true, value: v }; }, e => { out[i] = { ok: false, error: e }; }).then(worker);
+      };
+      return Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker)).then(() => out);
+    }
+
+    // The note above the table: stays until the next download or page (a
+    // toast is gone in 2.6 s). '' clears it.
+    function admReportsNote(msg) {
+      const slot = document.getElementById('adm-reports-note');
+      if (!slot) return;
+      slot.textContent = '';
+      if (!msg) return;
+      const note = document.createElement('div');
+      note.className = 'adm-note';
+      note.textContent = msg;
+      slot.appendChild(note);
+    }
+
+    function admDownloadReports(id, btn) {
+      admBusy(btn, true, 'Preparing…');
+      admReportsNote('');
+      const api = CareerAPI.admin.institutionReports;
+      api.get(id).then(roster => {
+        const n = roster.students.length;
+        let done = 0;
+        btn.textContent = 'Preparing 0 of ' + n + '…';
+        // Leaving the page (or a re-render that replaces the table) detaches the
+        // button: that abandons the run, with no more requests, download or toast.
+        const gone = () => !btn.isConnected;
+        // A 401 (the admin session has ended) stops the run too: no more
+        // requests and no zip, and admAuthGuard sends the admin to log in.
+        let authErr = null;
+        const stopped = () => gone() || !!authErr;
+        const attempt = s => api.pdf(id, s.student_id).catch(e => {
+          if (e && e.status === 401 && !authErr) authErr = e;
+          throw e;
+        });
+        const fetchPdf = s => stopped() ? Promise.resolve(null)
+          : attempt(s).catch(() => stopped() ? null : attempt(s))
+            .finally(() => { done++; btn.textContent = 'Preparing ' + done + ' of ' + n + '…'; });
+        return admPool(roster.students, 3, fetchPdf).then(results => {
+          if (gone()) return;
+          if (authErr) throw authErr;
+          const files = [], missing = roster.missing.slice();
+          let failed = 0;
+          results.forEach((res, i) => {
+            const s = roster.students[i];
+            if (res.ok) files.push({ name: s.filename, data: res.value });
+            else { failed++; missing.push({ name: s.name, phone: s.phone, class: s.class, reason: 'report failed' }); }
+          });
+          if (missing.length) files.push({ name: 'students-without-a-report.csv', data: new TextEncoder().encode(admReportsCsv(missing)) });
+          const url = URL.createObjectURL(makeStoredZip(files));
+          const a = document.createElement('a');
+          a.href = url; a.download = roster.zip_filename;
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 10000);
+          const msg = 'Downloaded ' + roster.zip_filename + '.';
+          const lost = failed + ' of ' + n + ' reports couldn\'t be made';
+          if (failed) admReportsNote(msg + ' ' + lost + '; ' + (failed === 1 ? 'it\'s' : 'they\'re') +
+            ' listed in students-without-a-report.csv. Download again to retry.');
+          admToast(failed ? msg + ' ' + lost + '.' : msg);
+        });
+      }).catch(err => { if (btn.isConnected && !admAuthGuard(err)) admToast((err && err.message) || 'Could not prepare the reports.'); })
+        .finally(() => admBusy(btn, false));
     }
 
     // ══════════════════════════════════════════════════════════════

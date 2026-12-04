@@ -77,6 +77,23 @@
     });
   }
 
+  // GET that returns the response body as bytes (a PDF). Rejects like http().
+  function httpBytes(path) {
+    return fetch(API_BASE + path, { method: 'GET', credentials: 'include' }).then(res => {
+      if (res.ok) return res.arrayBuffer().then(buf => new Uint8Array(buf));
+      return res.json().catch(() => ({})).then(data => {
+        const err = (data && data.error) || {};
+        const e = new Error(err.message || 'Something went wrong. Please try again.');
+        e.status = res.status; e.code = err.code || 'server_error';
+        throw e;
+      });
+    }, () => {
+      const e = new Error("Can't reach the server. Check your connection and try again.");
+      e.status = 0; e.code = 'network_error';
+      throw e;
+    });
+  }
+
   // { deleted: true, q: 'x', mode: undefined } → '?deleted=true&q=x'. Falsy values are left out.
   function query(params) {
     const parts = Object.keys(params).filter(k => params[k])
@@ -284,6 +301,20 @@
         // POST /admin/institutes/:id/payments — { subscription_id, amount (rupees),
         // mode_of_payment, transaction_id, date_of_payment }
         create(instituteId, body) { return http('POST', '/admin/institutes/' + instituteId + '/payments', body); }
+      },
+
+      institutionReports: {
+        // GET /admin/institution-reports?q= — { institutes: [{ id, name, type,
+        // institute_code, city, students, with_report }] }
+        list(opts) { return http('GET', '/admin/institution-reports' + query({ q: opts && opts.q })); },
+        // GET /admin/institution-reports/:id — { institute, date, zip_filename,
+        // students: [{ student_id, username, filename, name, phone, class }],
+        // missing: [{ name, phone, class, reason }] }
+        get(id) { return http('GET', '/admin/institution-reports/' + encodeURIComponent(id)); },
+        // GET /admin/institution-reports/:id/students/:studentId/pdf → Uint8Array
+        pdf(id, studentId) {
+          return httpBytes('/admin/institution-reports/' + encodeURIComponent(id) + '/students/' + encodeURIComponent(studentId) + '/pdf');
+        }
       },
 
       students: {
