@@ -1558,8 +1558,8 @@
       admModal({
         title: 'Edit details: ' + s.full_name, submit: 'Save',
         body: '<div class="adm-form-grid">' +
-          admField('Full name', 'full_name', s.full_name, { maxlength: 80, hint: 'Was: ' + s.full_name }) +
-          admField('Phone', 'phone_no', s.phone_no, { mono: true, attrs: ' inputmode="tel" maxlength="16"', hint: 'Was: ' + s.phone_no }) +
+          admField('Full name', 'full_name', s.full_name, { maxlength: 80, hint: 'Was: ' + admEsc(s.full_name) }) +
+          admField('Phone', 'phone_no', s.phone_no, { mono: true, attrs: ' inputmode="tel" maxlength="16"', hint: 'Was: ' + admEsc(s.phone_no) }) +
           '</div>' +
           admField('Note', 'note', '', { textarea: true, rows: 2, placeholder: 'e.g. school typo, confirmed by parent on call', hint: 'Required.' }),
         onSubmit: form => {
@@ -1744,8 +1744,9 @@
     }
 
     // name,phone,class,reason with a BOM (so Excel reads UTF-8) and CRLF line ends.
+    // A ' goes before text that Excel would run as a formula: students choose their own names.
     function admReportsCsv(missing) {
-      const cell = v => { v = String(v == null ? '' : v); return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+      const cell = v => { v = String(v == null ? '' : v).replace(/^(?=[=+\-@\t\r])/, "'"); return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
       return '\ufeff' + [['name', 'phone', 'class', 'reason']].concat(missing.map(m => [m.name, m.phone, m.class, m.reason]))
         .map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';
     }
